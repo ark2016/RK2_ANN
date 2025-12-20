@@ -91,7 +91,7 @@ class BioCLIPClassifier(nn.Module):
             param.requires_grad = True
 
     def forward(self, x):
-        with torch.amp.autocast(enabled=True):
+        with torch.amp.autocast(device_type='cuda', enabled=True):
             features = self.model.encode_image(x)
         features = features.float()
         features = features / features.norm(dim=-1, keepdim=True)
@@ -111,7 +111,7 @@ def train_epoch(model, dataloader, criterion, optimizer, scaler, device):
         images = images.to(device)
         labels = labels.to(device)
         optimizer.zero_grad()
-        with torch.amp.autocast(enabled=True):
+        with torch.amp.autocast(device_type='cuda', enabled=True):
             outputs = model(images)
             loss = criterion(outputs, labels)
         scaler.scale(loss).backward()
@@ -211,7 +211,7 @@ def main():
         weight_decay=0.01
     )
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=EPOCHS)
-    scaler = torch.cuda.amp.GradScaler()
+    scaler = torch.amp.GradScaler('cuda')
     best_f1 = 0.0
     print("\nStarting training...")
     for epoch in range(EPOCHS):
