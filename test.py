@@ -117,15 +117,20 @@ def predict_batch(model, image_paths, transform, device, batch_size=256):
 
     return predictions
 
-def main(data_path, labels_path="data/labels.csv"):
+def main(data_path):
     print(f"Using device: {DEVICE}")
 
-    # Ищем jpg в указанной папке
-    image_pattern = os.path.join(data_path, "*.jpg")
+    # Сначала пробуем path/test/ (по ТЗ), если нет - ищем в самом path
+    test_dir = os.path.join(data_path, "test")
+    if os.path.exists(test_dir) and os.path.isdir(test_dir):
+        image_pattern = os.path.join(test_dir, "*.jpg")
+    else:
+        image_pattern = os.path.join(data_path, "*.jpg")
+
     image_paths = sorted(glob.glob(image_pattern))
 
     if not image_paths:
-        print(f"No images found in {data_path}")
+        print(f"No images found in {image_pattern}")
         return
 
     print(f"Found {len(image_paths)} images")
@@ -143,50 +148,19 @@ def main(data_path, labels_path="data/labels.csv"):
         "label": predictions
     })
 
-    # Если есть labels.csv, вычислим метрики
-    if os.path.exists(labels_path):
-        print("\nLoading ground truth labels...")
-        labels_df = pd.read_csv(labels_path)
-
-        # Мёржим предсказания с реальными метками
-        merged = results_df.merge(labels_df, on="filenames", how="inner")
-
-        if len(merged) > 0:
-            true_labels = merged["label_y"].values
-            pred_labels = merged["label_x"].values
-
-            from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
-
-            accuracy = accuracy_score(true_labels, pred_labels)
-            f1 = f1_score(true_labels, pred_labels, average="macro")
-
-            print(f"\n=== Metrics on {len(merged)} samples ===")
-            print(f"Accuracy: {accuracy:.4f}")
-            print(f"F1-Score (macro): {f1:.4f}")
-
-            # Показываем confusion matrix в сокращённом виде
-            cm = confusion_matrix(true_labels, pred_labels)
-            print(f"Classes: {cm.shape[0]}")
-        else:
-            print("Warning: No matching filenames between predictions and labels")
-
     output_path = "label_test.csv"
     results_df.to_csv(output_path, index=False)
-    print(f"\nResults saved to {output_path}")
+    print(f"Results saved to {output_path}")
+    print(f"Total predictions: {len(results_df)}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Test BioCLIP butterfly classifier")
     parser.add_argument(
-        "path",
+        "--path",
         type=str,
-        help="Path to directory with images (*.jpg)"
-    )
-    parser.add_argument(
-        "--labels",
-        type=str,
-        default="data/labels.csv",
-        help="Path to labels.csv for computing metrics (default: data/labels.csv)"
+        required=True,
+        help="Path to data directory (test images in path/test/*.jpg or path/*.jpg)"
     )
     args = parser.parse_args()
-    main(args.path, args.labels)
+    main(args.path)
