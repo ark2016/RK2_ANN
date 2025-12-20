@@ -1,0 +1,155 @@
+import os
+import argparse
+import glob
+import torch
+import torch.nn as nn
+from PIL import Image
+import pandas as pd
+import torchvision.transforms as T
+import open_clip
+from peft import LoraConfig, get_peft_model
+
+NUM_CLASSES = 50
+IMAGE_SIZE = 224
+MODEL_PATH = "model.pth"
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+class BioCLIPClassifier(nn.Module):
+    """
+    BioCLIP visual encoder with LoRA adaptation and classification head.
+    """
+    def __init__(self, num_classes=50, lora_rank=32, lora_alpha=64, lora_dropout=0.1):
+        super().__init__()
+        self.model, _, self.preprocess = open_clip.create_model_and_transforms(
+            "hf-hub:imageomics/bioclip"
+        )
+        self.embed_dim = self.model.visual.output_dim
+        self._apply_lora(lora_rank, lora_alpha, lora_dropout)
+        self.classifier = nn.Sequential(
+            nn.LayerNorm(self.embed_dim),
+            nn.Dropout(0.3),
+            nn.Linear(self.embed_dim, 512),
+            nn.GELU(),
+            nn.Dropout(0.2),
+            nn.Linear(512, num_classes)
+        )
+
+    def _apply_lora(self, rank, alpha, dropout):
+        target_modules = []
+        for name, module in self.model.visual.named_modules():
+            if isinstance(module, (nn.Linear, nn.Conv2d, nn.Embedding)):
+                target_modules.append(name)
+        lora_config = LoraConfig(
+            r=rank,
+            lora_alpha=alpha,
+            lora_dropout=dropout,
+            target_modules=target_modules,
+            bias="none",
+        )
+        self.model.visual = get_peft_model(self.model.visual, lora_config)
+
+    def forward(self, x):
+        features = self.model.encode_image(x)
+        features = features.float()
+        features = features / features.norm(dim=-1, keepdim=True)
+        logits = self.classifier(features)
+        return logits
+
+    def get_preprocess(self):
+        return self.preprocess
+
+def get_test_transform():
+    normalize = T.Normalize(
+        mean=(0.48145466, 0.4578275, 0.40821073),
+        std=(0.26862954, 0.26130258, 0.27577711)
+    )
+    transform = T.Compose([
+        T.Resize((IMAGE_SIZE, IMAGE_SIZE)),
+        T.ToTensor(),
+        normalize,
+    ])
+    return transform
+
+def load_model(model_path, device):
+    checkpoint = torch.load(model_path, map_location=device)
+    num_classes = checkpoint.get("num_classes", NUM_CLASSES)
+    lora_rank = checkpoint.get("lora_rank", 32)
+    lora_alpha = checkpoint.get("lora_alpha", 64)
+    lora_dropout = checkpoint.get("lora_dropout", 0.1)
+    model = BioCLIPClassifier(
+        num_classes=num_classes,
+        lora_rank=lora_rank,
+        lora_alpha=lora_alpha,
+        lora_dropout=lora_dropout
+    )
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model = model.to(device)
+    model.eval()
+
+    return model
+
+def predict_image(model, image_path, transform, device):
+    image = Image.open(image_path).convert("RGB")
+    image_tensor = transform(image).unsqueeze(0).to(device)
+    with torch.no_grad():
+        outputs = model(image_tensor)
+        _, predicted = torch.max(outputs, 1)
+    return predicted.item()
+
+
+def predict_batch(model, image_paths, transform, device, batch_size=256):
+    predictions = []
+
+    for i in range(0, len(image_paths), batch_size):
+        batch_paths = image_paths[i:i+batch_size]
+        images = []
+
+        for path in batch_paths:
+            image = Image.open(path).convert("RGB")
+            image_tensor = transform(image)
+            images.append(image_tensor)
+
+        batch_tensor = torch.stack(images).to(device)
+        with torch.no_grad():
+            outputs = model(batch_tensor)
+            _, preds = torch.max(outputs, 1)
+            predictions.extend(preds.cpu().numpy().tolist())
+
+    return predictions
+
+def main(data_path):
+    print(f"Using device: {DEVICE}")
+    test_dir = os.path.join(data_path, "test")
+    image_pattern = os.path.join(test_dir, "*.jpg")
+    image_paths = sorted(glob.glob(image_pattern))
+    if not image_paths:
+        print(f"No images found in {test_dir}")
+        return
+    print(f"Found {len(image_paths)} test images")
+    print(f"Loading model from {MODEL_PATH}...")
+    model = load_model(MODEL_PATH, DEVICE)
+    print("Model loaded successfully")
+    transform = get_test_transform()
+    print("Running inference...")
+    predictions = predict_batch(model, image_paths, transform, DEVICE)
+    filenames = [os.path.basename(p) for p in image_paths]
+    results_df = pd.DataFrame({
+        "filenames": filenames,
+        "label": predictions
+    })
+    output_path = "label_test.csv"
+    results_df.to_csv(output_path, index=False)
+    print(f"Results saved to {output_path}")
+    print(f"Total predictions: {len(results_df)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Test BioCLIP butterfly classifier")
+    parser.add_argument(
+        "--path",
+        type=str,
+        required=True,
+        help="Path to data directory (test images in path/test/*.jpg)"
+    )
+    args = parser.parse_args()
+    main(args.path)
