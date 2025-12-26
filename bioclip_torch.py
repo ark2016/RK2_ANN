@@ -11,11 +11,11 @@ class QuickGELU(nn.Module):
 class ResidualAttentionBlock(nn.Module):
     def __init__(self, d_model, n_head):
         super().__init__()
-        self.attn = nn.MultiheadAttention(d_model, n_head)
+        self.attn = nn.MultiheadAttention(d_model, n_head, batch_first=True)
         self.ln_1 = nn.LayerNorm(d_model)
         self.mlp = nn.Sequential(
             nn.Linear(d_model, d_model * 4),
-            QuickGELU(),
+            nn.GELU(),
             nn.Linear(d_model * 4, d_model),
         )
         self.ln_2 = nn.LayerNorm(d_model)
@@ -90,9 +90,7 @@ class VisionTransformer(nn.Module):
         x = torch.cat([class_token, x], dim=1)
         x = x + self.positional_embedding.to(x.dtype)
         x = self.ln_pre(x)
-        x = x.permute(1, 0, 2)
         x = self.transformer(x)
-        x = x.permute(1, 0, 2)
         x = x[:, 0, :]
         x = self.ln_post(x)
         if self.proj is not None:

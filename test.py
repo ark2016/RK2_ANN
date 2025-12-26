@@ -13,16 +13,14 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 def get_test_transform():
     """
-    BioCLIP preprocessing (CLIP-style).
-    Uses bicubic interpolation and center crop like original CLIP.
+    BioCLIP preprocessing matching train.py.
     """
     normalize = T.Normalize(
         mean=(0.48145466, 0.4578275, 0.40821073),
         std=(0.26862954, 0.26130258, 0.27577711)
     )
     transform = T.Compose([
-        T.Resize(IMAGE_SIZE, interpolation=T.InterpolationMode.BICUBIC),
-        T.CenterCrop(IMAGE_SIZE),
+        T.Resize((IMAGE_SIZE, IMAGE_SIZE)),
         T.ToTensor(),
         normalize,
     ])
@@ -62,7 +60,7 @@ def predict_batch(model, image_paths, transform, device, batch_size=256):
 
     return predictions
 
-def main(data_path, checkpoint_path='bioclip_merged.pth', output_path='label_test.csv'):
+def main(data_path, checkpoint_path='model.pth', output_path='label_test.csv'):
     print(f"Using device: {DEVICE}")
     test_dir = os.path.join(data_path, "test")
     if os.path.exists(test_dir) and os.path.isdir(test_dir):
@@ -101,8 +99,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--checkpoint",
         type=str,
-        default="bioclip_merged.pth",
-        help="Path to merged weights checkpoint (default: bioclip_merged.pth)"
+        default="model.pth",
+        help="Path to merged weights checkpoint (default: model.pth)"
     )
     parser.add_argument(
         "--output",
